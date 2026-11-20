@@ -50,13 +50,13 @@ LEG_RAISE = {}
 
 # Cohort twins, loaded from a local file that is not part of the repository
 # (private/twins.json; see calibrate_twins.py). COHORT_PHENOTYPE maps each to HFpEF/HFrEF.
-COHORT_TWINS, COHORT_PHENOTYPE = {}, {}
+COHORT_TWINS, COHORT_PHENOTYPE, COHORT_FIT = {}, {}, {}
 ALL_TWINS = dict(TWINS)
 
 
 def load_cohort_twins(path=None):
     """Read cohort twins from private/twins.json (if present) into COHORT_TWINS, ALL_TWINS,
-    EXERCISE and LEG_RAISE. Chamber lists become tuples; keys starting with '_' are skipped."""
+    EXERCISE, LEG_RAISE and COHORT_FIT (chronic shunt response). Chamber lists become tuples; keys starting with '_' are skipped."""
     import json
     import os
     path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'private', 'twins.json')
@@ -69,6 +69,9 @@ def load_cohort_twins(path=None):
         COHORT_PHENOTYPE[name] = t['phenotype']
         if 'exercise' in t:
             EXERCISE[name] = {k: v for k, v in t['exercise'].items() if not k.startswith('_')}
+        if 'chronic_fit' in t:                  # from fit_chronic_response.py
+            g = t['chronic_fit']['gain']
+            COHORT_FIT[name] = dict(gain=float(g), pvr_rise=t['chronic_fit']['pvr_rise'])
         if 'leg_raise' in t:
             LEG_RAISE[name] = {k: v for k, v in t['leg_raise'].items() if not k.startswith('_')}
     ALL_TWINS.update(COHORT_TWINS)

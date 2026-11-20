@@ -151,6 +151,11 @@ settings and calibration bounds; `private/rhc_targets.json` holds the cohort med
 `python calibrate_twins.py [twin]` fits stressed volume, PVR, SVR and LV/RV Ees at rest
 (chamber passive curves fixed), then the challenge (exercise or leg raise), and writes the
 fit, achieved vs target values and any parameter left on a bound back into the file.
+`python fit_chronic_response.py [twin]` then fits the twin's chronic shunt response (volume-arm
+gain x post-shunt PVR rise, grid search) to the 12-month remodeling pattern (percent LVEDV, LA,
+RV, RA change) that the published twin of the same phenotype gives at its own setting, and
+stores it as `chronic_fit`; `scenario.FIT` uses it. Percent atrial changes transfer poorly
+between twins with very different atrial sizes, so check the stored error.
 Without `private/`, the model and every script behave exactly as before.
 
 ## Known limitations

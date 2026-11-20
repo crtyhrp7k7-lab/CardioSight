@@ -38,7 +38,7 @@ import copy
 import math
 
 import model
-from model import (TWINS, ALL_TWINS, COHORT_PHENOTYPE, simulate, with_pericardium, with_septum,
+from model import (TWINS, ALL_TWINS, COHORT_PHENOTYPE, COHORT_FIT, simulate, with_pericardium, with_septum,
                    solve_volume_arm, exercise, leg_raise,
                    with_distensible_pulmonary)
 
@@ -56,8 +56,9 @@ TR_EROA = {'none': 0.0, 'mild': 0.10, 'moderate': 0.30, 'severe': 0.70}
 VOLUME_CAP = 900.0     # mL, upper bound of the retained-volume search (as in model.solve_volume_arm)
 
 FIT = {'HFrEF': dict(gain=20.0, pvr_rise=0.0), 'HFpEF': dict(gain=INF, pvr_rise=0.5)}
-# Cohort twins (private/twins.json) use their phenotype's chronic response until refitted.
-FIT.update({name: dict(FIT[ph]) for name, ph in COHORT_PHENOTYPE.items()})
+# Cohort twins (private/twins.json): their own fit (fit_chronic_response.py) if present,
+# otherwise their phenotype's chronic response.
+FIT.update({name: dict(COHORT_FIT.get(name, FIT[ph])) for name, ph in COHORT_PHENOTYPE.items()})
 
 ASSUMPTIONS = dict(bat_svr=0.10, bat_hr=0.05, bat_sbv=0.04, padn_pvr=0.10, sota_pvr=0.30)
 
