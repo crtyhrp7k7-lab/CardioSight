@@ -27,8 +27,8 @@ if __name__ == '__main__':
         for s in SCALES:
             q0 = copy.deepcopy(p0)
             for ch in ('RV', 'RA'):
-                E, V0, A, B = q0[ch]
-                q0[ch] = (E, V0, A, B * s)
+                c = q0[ch]
+                q0[ch] = tuple(c[:3]) + (c[3] * s,) + tuple(c[4:])
             lo, hi, y = p0['SBV'] - 500, p0['SBV'] + 900, None
             for _ in range(9):                       # bisection on stressed volume
                 mid = 0.5 * (lo + hi)

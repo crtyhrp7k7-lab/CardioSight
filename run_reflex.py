@@ -60,8 +60,7 @@ if __name__ == '__main__':
         q = copy.deepcopy(p)
         q['HR'] *= 1.10
         for ch in ('LV', 'RV'):
-            E, V0, A, B = q[ch]
-            q[ch] = (E * 1.10, V0, A, B)
+            q[ch] = (q[ch][0] * 1.10,) + tuple(q[ch][1:])
         rc, _ = simulate(q, d_mm, y0=y0)
         res['cardiac_arm'] = {m: rc[m] for m in M}
         out[kind] = res

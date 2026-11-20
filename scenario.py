@@ -38,7 +38,8 @@ import copy
 import math
 
 import model
-from model import (TWINS, simulate, with_pericardium, with_septum, solve_volume_arm, exercise,
+from model import (TWINS, ALL_TWINS, COHORT_PHENOTYPE, simulate, with_pericardium, with_septum,
+                   solve_volume_arm, exercise, leg_raise,
                    with_distensible_pulmonary)
 
 INF = float('inf')
@@ -55,6 +56,8 @@ TR_EROA = {'none': 0.0, 'mild': 0.10, 'moderate': 0.30, 'severe': 0.70}
 VOLUME_CAP = 900.0     # mL, upper bound of the retained-volume search (as in model.solve_volume_arm)
 
 FIT = {'HFrEF': dict(gain=20.0, pvr_rise=0.0), 'HFpEF': dict(gain=INF, pvr_rise=0.5)}
+# Cohort twins (private/twins.json) use their phenotype's chronic response until refitted.
+FIT.update({name: dict(FIT[ph]) for name, ph in COHORT_PHENOTYPE.items()})
 
 ASSUMPTIONS = dict(bat_svr=0.10, bat_hr=0.05, bat_sbv=0.04, padn_pvr=0.10, sota_pvr=0.30)
 
@@ -77,8 +80,8 @@ _cache = {}
 
 
 def _scale(ch, ees, stiff):
-    E, V0, A, B = ch
-    return (E * ees, V0, A, B * stiff)
+    E, V0, A, B = ch[:4]
+    return (E * ees, V0, A, B * stiff) + tuple(ch[4:])   # keep V0d if present
 
 
 def eroa(s, valve):
@@ -88,7 +91,7 @@ def eroa(s, valve):
 
 def build_patient(s):
     """Twin x patient modifiers, without lesions (valves, AF)."""
-    p = copy.deepcopy(TWINS[s['twin']])
+    p = copy.deepcopy(ALL_TWINS[s['twin']])
     if s['hr']:
         p['HR'] = float(s['hr'])
     p['LV'] = _scale(p['LV'], s['lv_ees'], s['lv_stiff'])
@@ -173,7 +176,8 @@ def exercise_state(p, rest, s, treated):
     ex = exercise(q, s['twin'], s['pvd'])
     fp = (1.0 if s['padn'] else 0.0) if treated else 0.0
     sp = 1 - fp
-    fall = 1.0 if p.get('alpha') else 0.85      # distensible vessels: the fall is emergent
+    # distensible vessels: the fall is emergent; otherwise the twin's exercise PVR scale
+    fall = 1.0 if p.get('alpha') else model.EXERCISE[s['twin']].get('pvr', 0.85)
     if s['pvd']:
         ex['PVR'] = rest['PVR'] * (fall + (1.40 - fall) * sp)
         ex['Cpa'] = p['Cpa'] * (1.0 - 0.4 * sp)
@@ -198,6 +202,9 @@ def run_scenario(settings, log=print):
             notes.append('Septal interaction is switched off in exercise (it is referenced to the resting beat).')
         base_p = exercise_state(p, p, s, treated=False)
         scen_p = exercise_state(p, rest, s, treated=True)
+    elif s['state'] == 'leg_raise':
+        base_p = leg_raise(p, s['twin'])
+        scen_p = leg_raise(rest, s['twin'])
     else:
         base_p, scen_p = p, rest
     log('Simulating untreated reference...')

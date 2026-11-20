@@ -17,8 +17,8 @@ MMHG = 1333.2     # dyn/cm^2 per mmHg
 STATE = ('LV', 'RV', 'LA', 'RA', 'SA', 'SV', 'PA', 'PV')
 
 # ----------------------------------------------------------------------------
-# Digital twins.  Chamber tuple = (Ees, V0, A, B):
-#   P = e(t)*Ees*(V-V0) + (1-e(t))*A*(exp(B*(V-V0))-1)
+# Digital twins.  Chamber tuple = (Ees, V0, A, B) or (Ees, V0s, A, B, V0d):
+#   P = e(t)*Ees*(V-V0s) + (1-e(t))*A*(exp(B*(V-V0d))-1),  V0d = V0s if omitted
 # ----------------------------------------------------------------------------
 HFREF = dict(
     HR=72, Tmax=0.30, Ta=0.17,
@@ -40,9 +40,42 @@ HFPEF = dict(
 
 TWINS = {'HFrEF': HFREF, 'HFpEF': HFPEF}
 
-# Exercise state: heart rate, SVR scale, LV/RV Ees scale, recruited stressed volume (mL)
+# Exercise state: heart rate, SVR scale, LV/RV Ees scale, recruited stressed volume (mL);
+# optional 'pvr' = exercise PVR scale with fixed vessels (default 0.85).
 EXERCISE = {'HFrEF': dict(HR=110, svr=0.65, ino=1.20, dV=700),
             'HFpEF': dict(HR=100, svr=0.60, ino=1.15, dV=750)}
+
+# Passive leg raise: stressed volume shifted from the legs (mL), heart rate unchanged.
+LEG_RAISE = {}
+
+# Cohort twins, loaded from a local file that is not part of the repository
+# (private/twins.json; see calibrate_twins.py). COHORT_PHENOTYPE maps each to HFpEF/HFrEF.
+COHORT_TWINS, COHORT_PHENOTYPE = {}, {}
+ALL_TWINS = dict(TWINS)
+
+
+def load_cohort_twins(path=None):
+    """Read cohort twins from private/twins.json (if present) into COHORT_TWINS, ALL_TWINS,
+    EXERCISE and LEG_RAISE. Chamber lists become tuples; keys starting with '_' are skipped."""
+    import json
+    import os
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'private', 'twins.json')
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding='utf8') as f:
+        data = json.load(f)
+    for name, t in data.get('twins', {}).items():
+        COHORT_TWINS[name] = {k: tuple(v) if isinstance(v, list) else v for k, v in t['params'].items()}
+        COHORT_PHENOTYPE[name] = t['phenotype']
+        if 'exercise' in t:
+            EXERCISE[name] = {k: v for k, v in t['exercise'].items() if not k.startswith('_')}
+        if 'leg_raise' in t:
+            LEG_RAISE[name] = {k: v for k, v in t['leg_raise'].items() if not k.startswith('_')}
+    ALL_TWINS.update(COHORT_TWINS)
+    return COHORT_TWINS
+
+
+load_cohort_twins()
 
 
 # ----------------------------------------------------------------------------
@@ -66,12 +99,26 @@ def e_atr(t, T, Ta):
     return 0.0
 
 
-def chamber_pressure(V, e, Ees, V0, A, B):
-    return e * Ees * (V - V0) + (1 - e) * A * (math.exp(B * (V - V0)) - 1.0)
+def chamber_pressure(V, e, Ees, V0, A, B, V0d=None):
+    """Time-varying elastance. V0 is the end-systolic (ESPVR) volume intercept; V0d the
+    passive (EDPVR) unstressed volume, which defaults to V0 (the original 4-tuple twins)."""
+    V0d = V0 if V0d is None else V0d
+    return e * Ees * (V - V0) + (1 - e) * A * (math.exp(B * (V - V0d)) - 1.0)
 
 
-def passive_pressure(V, Ees, V0, A, B):
-    return A * (math.exp(B * (V - V0)) - 1.0)
+def passive_pressure(V, Ees, V0, A, B, V0d=None):
+    V0d = V0 if V0d is None else V0d
+    return A * (math.exp(B * (V - V0d)) - 1.0)
+
+
+def v0d(chamber):
+    """Passive unstressed volume of a chamber tuple (Ees, V0s, A, B[, V0d])."""
+    return chamber[4] if len(chamber) > 4 else chamber[1]
+
+
+def with_ees(chamber, scale):
+    """Chamber tuple with Ees scaled; keeps V0d if present."""
+    return (chamber[0] * scale,) + tuple(chamber[1:])
 
 
 import os
@@ -109,8 +156,8 @@ def pulmonary_flow(Ppa, Ppv, p):
 
 def ed_stiffness(chamber, V):
     """Passive end-diastolic stiffness dP/dV (mmHg/mL) at volume V."""
-    _, V0, A, B = chamber
-    return A * B * math.exp(B * (V - V0))
+    A, B = chamber[2], chamber[3]
+    return A * B * math.exp(B * (V - v0d(chamber)))
 
 
 def shunt_flow(dP, d_mm, Cd=None):
@@ -197,7 +244,7 @@ def rk4(y, t, dt, p, d_mm):
 # Simulation
 # ----------------------------------------------------------------------------
 def _init_state(p):
-    y = [p['LV'][1] + 100, p['RV'][1] + 100, p['LA'][1] + 50, p['RA'][1] + 40]
+    y = [v0d(p['LV']) + 100, v0d(p['RV']) + 100, v0d(p['LA']) + 50, v0d(p['RA']) + 40]
     rest = p['SBV'] - 290
     Ct = p['Csa'] + p['Csv'] + p['Cpa'] + p['Cpv']
     return y + [rest * p[c] / Ct for c in ('Csa', 'Csv', 'Cpa', 'Cpv')]
@@ -205,7 +252,7 @@ def _init_state(p):
 
 def _set_sbv(y, p):
     """Make total stressed volume equal p['SBV']; any difference goes to the veins."""
-    v0 = p['LV'][1] + p['RV'][1] + p['LA'][1] + p['RA'][1]
+    v0 = sum(v0d(p[c]) for c in ('LV', 'RV', 'LA', 'RA'))   # chamber unstressed volume
     y = list(y)
     y[5] += p['SBV'] - (sum(y) - v0)
     return y
@@ -343,13 +390,21 @@ def exercise(p, kind, pvd=False):
     q['SVR'] *= ex['svr']
     q['SBV'] += ex['dV']
     for ch in ('LV', 'RV'):
-        E, V0, A, B = q[ch]
-        q[ch] = (E * ex['ino'], V0, A, B)
+        q[ch] = with_ees(q[ch], ex['ino'])
     if pvd:
         q['PVR'] *= 1.40
         q['Cpa'] *= 0.60
     elif not q.get('alpha'):
-        q['PVR'] *= 0.85
+        q['PVR'] *= ex.get('pvr', 0.85)
+    return q
+
+
+def leg_raise(p, kind):
+    """Passive leg raise: adds the twin's leg-raise stressed volume; nothing else changes."""
+    if kind not in LEG_RAISE:
+        raise ValueError(f"No leg-raise state for twin '{kind}' (only cohort twins with RHC leg-raise data).")
+    q = copy.deepcopy(p)
+    q['SBV'] += LEG_RAISE[kind]['dV']
     return q
 
 

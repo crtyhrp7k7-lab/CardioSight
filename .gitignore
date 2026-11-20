@@ -9,3 +9,6 @@ dist/
 .venv/
 !install.bat
 !uninstall.bat
+
+# Local, confidential inputs (cohort twins, RHC targets); never committed
+private/

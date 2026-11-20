@@ -97,7 +97,9 @@ you can compare your run with the numbers in the paper.
 integrator and the scenario helpers.
 
 - **Chambers.** LV, RV, LA and RA use time-varying elastance:
-  `P = e(t)*Ees*(V-V0) + (1-e(t))*A*(exp(B*(V-V0))-1)`.
+  `P = e(t)*Ees*(V-V0s) + (1-e(t))*A*(exp(B*(V-V0d))-1)`. A chamber tuple is
+  `(Ees, V0, A, B)` (one intercept, as in the published twins) or
+  `(Ees, V0s, A, B, V0d)`, with separate end-systolic and passive unstressed volumes.
 - **Vessels.** Systemic arteries, systemic veins, pulmonary arteries and a
   pulmonary venous reservoir are linear capacitances joined by resistances.
   Valves pass forward flow only, unless MR/TR is set (regurgitant orifice, `scenario.py`).
@@ -115,6 +117,8 @@ integrator and the scenario helpers.
 - **Exercise.** Higher heart rate, lower systemic resistance, modest inotropy,
   recruited stressed volume; PVR falls 15%, or rises 40% with PA compliance down
   40% in the pulmonary vascular disease variant.
+- **Passive leg raise.** `leg_raise(p, twin)` adds the twin's leg-shifted stressed volume
+  (`LEG_RAISE`), heart rate unchanged. Available for cohort twins that define it.
 - **Volume arm of the reflex.** Added stressed volume
   `dV = gain*(MAP_set - MAP)`; infinite gain restores pre-shunt arterial pressure.
 - **Numerics.** Fourth-order Runge-Kutta, 0.5 ms step, run in 40-beat blocks
@@ -137,6 +141,17 @@ print(base['PCWP'], shunt['PCWP'], shunt['QpQs'])
 
 `simulate` returns a dictionary of final-beat metrics (pressures, volumes, flows,
 ejection fractions) and the final state.
+
+### Cohort twins (local, not in this repository)
+
+Twins calibrated to confidential data are kept in `private/` (ignored by git) and loaded
+at import into `model.COHORT_TWINS` / `model.ALL_TWINS`; the scenario builder lists them.
+`private/twins.json` holds each twin's chamber tuples, phenotype, exercise or leg-raise
+settings and calibration bounds; `private/rhc_targets.json` holds the cohort medians.
+`python calibrate_twins.py [twin]` fits stressed volume, PVR, SVR and LV/RV Ees at rest
+(chamber passive curves fixed), then the challenge (exercise or leg raise), and writes the
+fit, achieved vs target values and any parameter left on a bound back into the file.
+Without `private/`, the model and every script behave exactly as before.
 
 ## Known limitations
 

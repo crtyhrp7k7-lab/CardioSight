@@ -172,9 +172,9 @@ class ScenarioTab(ttk.Frame):
 
     def _controls(self, p):
         f = self._frame(p, 'Patient')
-        self._combo(f, 0, 'Phenotype (twin)', 'twin', ['HFpEF', 'HFrEF'], self._twin_changed)
+        self._combo(f, 0, 'Phenotype (twin)', 'twin', list(model.ALL_TWINS), self._twin_changed)
         self._combo(f, 1, 'Rhythm', 'rhythm', ['sinus', 'atrial fibrillation'])
-        self._combo(f, 2, 'State', 'state', ['rest', 'exercise'])
+        self._combo(f, 2, 'State', 'state', ['rest', 'exercise', 'leg_raise'])
         self._check(f, 3, 'Pulmonary vascular disease on exercise', 'pvd')
 
         f = self._frame(p, 'Interatrial shunt')

@@ -3,7 +3,8 @@
 Run with:  python test_baseline.py      (or: pytest)
 Takes about 25 seconds.
 """
-from model import TWINS, simulate, with_distensible_pulmonary, pulmonary_flow, exercise
+from model import (TWINS, simulate, with_distensible_pulmonary, pulmonary_flow, exercise,
+                   passive_pressure, chamber_pressure, with_ees)
 
 # (no shunt, 6 mm shunt) at rest
 EXPECTED = {
@@ -41,7 +42,23 @@ def test_distensible_pulmonary():
     assert exercise(q, 'HFpEF')['PVR'] == q['PVR']
 
 
+def test_split_unstressed_volume():
+    # a 5-tuple with V0d = V0s reproduces the 4-tuple twin exactly
+    p = TWINS['HFpEF']
+    q = dict(p, **{c: tuple(p[c]) + (p[c][1],) for c in ('LV', 'RV', 'LA', 'RA')})
+    a, _ = simulate(p)
+    b, _ = simulate(q)
+    for key in ('PCWP', 'RAP', 'mPAP', 'CO', 'LVEDV'):
+        assert abs(a[key] - b[key]) < 1e-9, ('split V0', key)
+    # V0d moves only the passive curve, V0s only the end-systolic line
+    ch = (2.0, 10.0, 1.0, 0.03, 40.0)
+    assert abs(passive_pressure(40.0, *ch)) < 1e-12
+    assert abs(chamber_pressure(60.0, 1.0, *ch) - 2.0 * 50.0) < 1e-12
+    assert abs(with_ees(ch, 1.5)[0] - 3.0) < 1e-12 and with_ees(ch, 1.5)[1:] == ch[1:]
+
+
 if __name__ == '__main__':
     test_baseline_and_acute_shunt()
     test_distensible_pulmonary()
+    test_split_unstressed_volume()
     print('OK: baseline and acute-shunt values reproduced for both twins.')
