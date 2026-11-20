@@ -40,8 +40,9 @@ PV loops; LA/RA/PA pressure waveforms). Controls:
 - Patient: HFpEF or HFrEF twin, sinus rhythm or AF, rest or exercise (optionally with
   pulmonary vascular disease), and multipliers on contractility, diastolic stiffness,
   SVR, PVR, PA compliance, venous capacitance and stressed volume; pericardium and septal
-  interaction.
-- Interatrial shunt 0-10 mm, discharge coefficient, acute or chronic (reflex volume
+  interaction; pulmonary vascular distensibility alpha (0 = fixed PVR).
+- Interatrial shunt 0-10 mm, discharge coefficient (or a device preset: generic 6 mm orifice,
+  Cd 0.7; Ventura 5.1 mm, Cd 0.88), acute or chronic (reflex volume
   retention and post-shunt PVR rise, with editable gain and PVR rise).
 - Mitral and tricuspid regurgitation: none/mild/moderate/severe, modeled as a fixed
   effective regurgitant orifice area (MR 0.10/0.30/0.50 cm^2, TR 0.10/0.30/0.70 cm^2,
@@ -84,6 +85,8 @@ install folder removes everything.
 | `run_padn.py` | Extension: shunt with pulmonary artery denervation (PADN), assumed effect sizes (run once per twin) | about 3 minutes |
 | `run_triple.py` | Extension: shunt with BAT and PADN together (run once per twin) | about 4 minutes |
 | `run_coupling.py` | Extension: RV and LV ventriculo-arterial coupling (Ees/Ea) for the triple-therapy arms (run once per twin) | about 4 minutes |
+| `run_ventura.py` | Extension: generic 6 mm orifice (Cd 0.7) against the Ventura shunt (5.1 mm, Cd 0.88), both twins, rest and exercise | about 30 s |
+| `run_distensibility.py` | Extension: distensible pulmonary vessels and the hidden pulmonary vascular disease case, Ventura shunt (run once per twin) | about 3 minutes |
 
 `expected_output/` holds the printed output of each script for a 6 mm shunt, so
 you can compare your run with the numbers in the paper.
@@ -100,6 +103,13 @@ integrator and the scenario helpers.
   Valves pass forward flow only, unless MR/TR is set (regurgitant orifice, `scenario.py`).
 - **Shunt.** Sharp-edged orifice, `Q = Cd*A*sqrt(2*|dP|/rho)`, `Cd = 0.7`,
   driven by the instantaneous LA-RA pressure difference.
+- **Pulmonary vessels (optional distensibility).** Fixed resistance by default. With a
+  distensibility `alpha` (fraction per mmHg), flow follows Linehan et al. (1992):
+  `Q = ((1+a*Ppa)^5 - (1+a*Ppv)^5) / (5*a*R0)`, so the operating PVR falls as pressure
+  and flow rise. `with_distensible_pulmonary(p, alpha)` sets `R0` so the resting no-shunt
+  state is unchanged. Reference values (Malhotra et al., Circ Heart Fail 2016): controls
+  1.39, HFpEF 0.92, HFrEF 0.84, PAH 0.40 %/mmHg (`model.ALPHA`). With distensible vessels,
+  exercise does not apply the fixed 15% PVR fall. `PVR_WU_meas` = (mPAP - PCWP) / Qp.
 - **Pericardium (optional).** Exponential pressure that engages when total
   heart volume exceeds the twin's own no-shunt resting maximum.
 - **Exercise.** Higher heart rate, lower systemic resistance, modest inotropy,
@@ -133,8 +143,10 @@ ejection fractions) and the final state.
 - Two hand-tuned twins. The HFrEF twin matches the RELIEVE-HF baseline medians
   for LVEF (about 29%) and LV end-diastolic volume only.
 - The shunt is a 6 mm sharp-edged orifice with `Cd` = 0.7 (effective area
-  19.8 mm^2). That equals a 5.1 mm lumen with `Cd` = 0.97, i.e. a Venturi-like
-  device. Calibrate `Cd` against bench or clinical data for a specific device.
+  19.8 mm^2), about 10% more than the Ventura (5.1 mm, `Cd` 0.88 from CFD and bench
+  tests, Pfeiffer et al., ESC Heart Fail 2024; 18.0 mm^2). `run_ventura.py` shows the
+  difference changes PCWP by about 0.3 mmHg. Use `model.DEVICES` or the GUI preset for
+  the Ventura; calibrate `Cd` for any other device.
   Set the `SHUNT_CD` environment variable to change it for any script, e.g.
   `SHUNT_CD=0.8 python run_triple.py HFpEF` (output in
   `expected_output/run_triple_cd08.txt`).
@@ -146,6 +158,24 @@ ejection fractions) and the final state.
   shared pericardial pressure. No baroreflex dynamics; only steady states.
 - The right-heart compliance sweep cannot fully match the starting wedge
   pressure at the stiffest setting (the volume search reaches its bound).
+
+### Findings from the distensibility extension (`run_distensibility.py`, HFpEF, Ventura)
+
+- Both twins as published already have a resting PVR above the 1.74 WU exercise cutoff
+  that separated responders in REDUCE LAP-HF II (HFpEF 2.3 WU, HFrEF 2.7 WU; exercise
+  HFpEF 1.8-2.0 WU). The HFpEF twin therefore sits in the trial's non-responder range.
+- Lowering left atrial pressure lowers the pressure that distends the pulmonary vessels,
+  so the shunt raises operating PVR by itself (+0.1 to +0.4 WU at rest, more with more
+  distensible vessels). This accounts for part of the post-shunt PVR rise assumed in the
+  chronic HFpEF fit (`pvr_rise` = 50%), not all of it.
+- Low distensibility alone (alpha 0.40) does not abolish the shunt's effect. The hidden
+  pulmonary vascular disease result comes from the exercise rise in resistance and fall
+  in PA compliance: in the twin as published, exercise RAP climbs to within 1-2 mmHg of
+  PCWP, the LA-RA gradient collapses, and exercise PCWP falls by only 0.5-1.3 mmHg
+  (against 4.6-6.0 without PVD). With a responder-range resting PVR (x0.6) the same PVD
+  change roughly halves the benefit (-3.5 to -4.2 mmHg against -5.9 to -7.0).
+- All runs are acute (no reflex volume retention). There is no oxygen saturation output,
+  so right-to-left flow is not yet modeled beyond the signed shunt flow.
 
 ## Authorship
 

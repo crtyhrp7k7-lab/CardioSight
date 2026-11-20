@@ -13,6 +13,8 @@ disease + rhythm + rest/exercise state) with no shunt and no therapy.
 Order of construction (follows run_triple.py, with additions marked NEW):
  1. Patient: twin parameters x patient modifiers; MR/TR as effective regurgitant
     orifice areas (NEW); atrial fibrillation = no atrial contraction.
+    Optional distensible pulmonary vessels (alpha, %/mmHg; Linehan), calibrated so the
+    resting state is unchanged; exercise PVR then falls by distension, not a fixed 15%.
  2. Chronic compensation of valve disease / AF (NEW, optional): stressed volume is added
     by a volume arm dV = gain x (MAP without lesion - MAP); default gain 20 mL/mmHg (the
     HFrEF shunt fit); 'inf' restores MAP fully. Capped at VOLUME_CAP with a warning.
@@ -36,7 +38,8 @@ import copy
 import math
 
 import model
-from model import TWINS, simulate, with_pericardium, with_septum, solve_volume_arm, exercise
+from model import (TWINS, simulate, with_pericardium, with_septum, solve_volume_arm, exercise,
+                   with_distensible_pulmonary)
 
 INF = float('inf')
 
@@ -63,13 +66,13 @@ DEFAULTS = dict(
     chronic=True, gain=None, pvr_rise=None,
     hr=None, lv_ees=1.0, lv_stiff=1.0, rv_ees=1.0, rv_stiff=1.0, la_stiff=1.0, ra_stiff=1.0,
     svr=1.0, pvr=1.0, cpa=1.0, csv=1.0, dsbv=0.0,
-    pericardium=True, septum=0.0,
+    pericardium=True, septum=0.0, alpha=0.0,
     **ASSUMPTIONS)
 
 # Patient-level keys: changing only therapy keys reuses the cached patient baseline.
 PATIENT_KEYS = ('twin', 'afib', 'mr', 'tr', 'mr_eroa', 'tr_eroa', 'lesion_comp', 'lesion_gain', 'hr', 'lv_ees',
                 'lv_stiff', 'rv_ees', 'rv_stiff', 'la_stiff', 'ra_stiff', 'svr', 'pvr', 'cpa', 'csv',
-                'dsbv', 'pericardium', 'septum')
+                'dsbv', 'pericardium', 'septum', 'alpha')
 _cache = {}
 
 
@@ -122,6 +125,11 @@ def patient_baseline(s, log=print):
                      f"{r['MAP']:.0f} vs {ref['MAP']:.0f} mmHg without the lesion.")
         if dv > 0.98 * VOLUME_CAP:
             notes.append(f"WARNING: lesion compensation reached the {VOLUME_CAP:.0f} mL cap; the target was not met.")
+    if s['alpha']:
+        log('Distensible pulmonary vessels: calibrating to the resting state...')
+        p, _ = with_distensible_pulmonary(p, float(s['alpha']) / 100.0)
+        notes.append(f"Pulmonary vessels distensible, alpha {float(s['alpha']):g} %/mmHg (Linehan); resting "
+                     f"PVR unchanged, exercise PVR falls with distension instead of a fixed 15%.")
     if s['pericardium']:
         p, y0 = with_pericardium(p)
     else:
@@ -165,11 +173,12 @@ def exercise_state(p, rest, s, treated):
     ex = exercise(q, s['twin'], s['pvd'])
     fp = (1.0 if s['padn'] else 0.0) if treated else 0.0
     sp = 1 - fp
+    fall = 1.0 if p.get('alpha') else 0.85      # distensible vessels: the fall is emergent
     if s['pvd']:
-        ex['PVR'] = rest['PVR'] * (0.85 + 0.55 * sp)
+        ex['PVR'] = rest['PVR'] * (fall + (1.40 - fall) * sp)
         ex['Cpa'] = p['Cpa'] * (1.0 - 0.4 * sp)
     else:
-        ex['PVR'] = rest['PVR'] * 0.85
+        ex['PVR'] = rest['PVR'] * fall
     if treated:
         ex['SBV'] += rest['SBV'] - p['SBV']        # retained volume and BAT volume change
         ex['SVR'] *= rest['SVR'] / p['SVR']
@@ -196,11 +205,15 @@ def run_scenario(settings, log=print):
     log('Simulating scenario...')
     scen, _ = simulate(scen_p, s['shunt_mm'], y0=yref, trace=True)
     for m, q in ((base, base_p), (scen, scen_p)):
-        m['PVR_WU'] = q['PVR'] * 1000 / 60          # mmHg*s/mL -> Wood units
+        # Wood units. Fixed vessels: the PVR parameter. Distensible: the operating PVR.
+        m['PVR_WU'] = m['PVR_WU_meas'] if q.get('alpha') else q['PVR'] * 1000 / 60
         m['SVR_WU'] = q['SVR'] * 1000 / 60
         m['dV'] = q['SBV'] - p['SBV']
     info.update(MR_EROA=p.get('MR', 0.0), TR_EROA=p.get('TR', 0.0))
     notes += info.pop('warnings')
+    if s['shunt_mm'] <= 0 and not (s['bat'] or s['padn'] or s['sota']):
+        notes.insert(0, 'NOTE: no shunt and no therapy selected - the scenario is the untreated patient, '
+                        'so the solid and dashed curves coincide.')
     if s['shunt_mm'] > 0 and not s['chronic']:
         notes.append('Acute shunt: no reflex volume retention and no post-shunt PVR rise.')
     return dict(base=base, scen=scen, info=info, notes=notes, settings=s)

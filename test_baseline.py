@@ -1,9 +1,9 @@
 """Regression check: reproduces the published baseline and acute-shunt values.
 
 Run with:  python test_baseline.py      (or: pytest)
-Takes about 15 seconds.
+Takes about 25 seconds.
 """
-from model import TWINS, simulate
+from model import TWINS, simulate, with_distensible_pulmonary, pulmonary_flow, exercise
 
 # (no shunt, 6 mm shunt) at rest
 EXPECTED = {
@@ -26,6 +26,22 @@ def test_baseline_and_acute_shunt():
         assert abs(shunt['Qp'] - shunt['CO'] - shunt['Qsh']) < 0.02, (kind, 'continuity')
 
 
+def test_distensible_pulmonary():
+    # alpha -> 0 recovers the fixed resistance
+    p = dict(TWINS['HFpEF'], alpha=1e-9, lin_k=1.0)
+    assert abs(pulmonary_flow(30.0, 20.0, p) - 10.0 / p['PVR']) < 1e-3
+    # calibration leaves the resting no-shunt state unchanged
+    base, y = simulate(TWINS['HFpEF'])
+    q, yq = with_distensible_pulmonary(TWINS['HFpEF'], 0.0092, y0=y)
+    r, _ = simulate(q, y0=yq)
+    for key in ('PCWP', 'mPAP', 'RAP'):
+        assert abs(r[key] - base[key]) <= 0.15, ('distensible', key, r[key], base[key])
+    assert abs(r['CO'] - base['CO']) <= 0.02
+    # with distensible vessels, exercise PVR falls without the fixed 15% scaling
+    assert exercise(q, 'HFpEF')['PVR'] == q['PVR']
+
+
 if __name__ == '__main__':
     test_baseline_and_acute_shunt()
+    test_distensible_pulmonary()
     print('OK: baseline and acute-shunt values reproduced for both twins.')

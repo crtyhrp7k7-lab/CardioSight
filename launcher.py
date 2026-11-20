@@ -16,6 +16,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, messagebox, scrolledtext, filedialog
 
+import model
 import scenario as sc
 
 try:
@@ -52,6 +53,7 @@ ROWS = [
     ('PA systolic / diastolic (mmHg)', ('PAs', 'PAd'), '{:.0f}/{:.0f}'),
     ('mPAP (mmHg)', 'mPAP', '{:.1f}'),
     ('PVR (WU)', 'PVR_WU', '{:.2f}'),
+    ('PVR, (mPAP - PCWP)/Qp (WU)', 'PVR_WU_meas', '{:.2f}'),
     ('RVEDV (mL)', 'RVEDV', '{:.0f}'),
     ('RVEF (%)', 'RVEF', '{:.0f}'),
     ('RA max volume (mL)', 'RAmax', '{:.0f}'),
@@ -80,6 +82,8 @@ SCRIPTS = [
     ("run_padn.py", "PADN + Shunt", "Pulmonary artery denervation (~3 min)", True),
     ("run_triple.py", "Shunt + BAT + PADN", "Triple therapy (~4 min)", True),
     ("run_coupling.py", "Ventriculo-arterial Coupling", "Ees/Ea for triple-therapy arms (~4 min)", True),
+    ("run_ventura.py", "Ventura Calibration", "Generic 6 mm vs Ventura 5.1 mm, Cd 0.88 (~30 s)", False),
+    ("run_distensibility.py", "Pulmonary Distensibility", "Linehan vessels, hidden PVD (~3 min)", True),
 ]
 
 
@@ -174,11 +178,12 @@ class ScenarioTab(ttk.Frame):
         self._check(f, 3, 'Pulmonary vascular disease on exercise', 'pvd')
 
         f = self._frame(p, 'Interatrial shunt')
-        self._slider(f, 0, 'Diameter', 'shunt_mm', 0, 10, 0.5, ' mm')
-        self._entry(f, 1, 'Discharge coefficient Cd', 'shunt_cd', '0.7 sharp-edged')
-        self._check(f, 2, 'Chronic adaptation (reflex volume + PVR rise)', 'chronic')
-        self._entry(f, 3, 'Volume-arm gain (mL/mmHg)', 'gain', "'inf' = restore MAP")
-        self._entry(f, 4, 'Post-shunt PVR rise (%)', 'pvr_rise')
+        self._combo(f, 0, 'Device preset', 'device', ['custom'] + list(model.DEVICES), self._device)
+        self._slider(f, 1, 'Diameter', 'shunt_mm', 0, 10, 0.1, ' mm')
+        self._entry(f, 2, 'Discharge coefficient Cd', 'shunt_cd', '0.7 sharp-edged')
+        self._check(f, 3, 'Chronic adaptation (reflex volume + PVR rise)', 'chronic')
+        self._entry(f, 4, 'Volume-arm gain (mL/mmHg)', 'gain', "'inf' = restore MAP")
+        self._entry(f, 5, 'Post-shunt PVR rise (%)', 'pvr_rise')
 
         f = self._frame(p, 'Valve disease')
         self._combo(f, 0, 'Mitral regurgitation', 'mr', list(sc.MR_EROA), lambda e: self._sev('mr'))
@@ -204,6 +209,9 @@ class ScenarioTab(ttk.Frame):
             self._entry(f, i, lab, key)
         self._check(f, len(rows) + 1, 'Pericardial constraint', 'pericardium')
         self._entry(f, len(rows) + 2, 'Septal interaction β (rest)', 'septum', '0-0.5')
+        self._entry(f, len(rows) + 3, 'Pulm. distensibility α (%/mmHg)', 'alpha', '0 = fixed PVR')
+        ttk.Label(f, text='α: control 1.39, HFpEF 0.92, HFrEF 0.84, PAH 0.40',
+                  foreground='gray').grid(row=len(rows) + 4, column=0, columnspan=3, sticky='w')
 
         f = self._frame(p, 'Therapy effect-size assumptions (at full strength)')
         for i, (lab, key) in enumerate([('BAT: SVR reduction (%)', 'bat_svr'), ('BAT: HR reduction (%)', 'bat_hr'),
@@ -218,6 +226,13 @@ class ScenarioTab(ttk.Frame):
         self.run_btn.pack(side='left')
         ttk.Button(b, text='Reset', command=self.reset).pack(side='left', padx=6)
         ttk.Button(b, text='Save results…', command=self.save).pack(side='left')
+
+    def _device(self, _=None):
+        name = self.v['device'].get()
+        if name in model.DEVICES:
+            d, cd = model.DEVICES[name]
+            self.v['shunt_mm'].set(d)
+            self.v['shunt_cd'].set(f'{cd:g}')
 
     def _sev(self, valve):
         table = sc.MR_EROA if valve == 'mr' else sc.TR_EROA
@@ -239,8 +254,9 @@ class ScenarioTab(ttk.Frame):
             self.v[k].set(d[k])
         self.v['lesion_gain'].set(f"{d['lesion_gain']:g}")
         for k in ('shunt_cd', 'lv_ees', 'lv_stiff', 'rv_ees', 'rv_stiff', 'la_stiff', 'ra_stiff',
-                  'svr', 'pvr', 'cpa', 'csv', 'dsbv', 'septum'):
+                  'svr', 'pvr', 'cpa', 'csv', 'dsbv', 'septum', 'alpha'):
             self.v[k].set(f'{d[k]:g}')
+        self.v['device'].set('custom')
         self.v['hr'].set('')
         for k in ('bat_svr', 'bat_hr', 'bat_sbv', 'padn_pvr', 'sota_pvr'):
             self.v[k].set(f'{d[k] * 100:g}')
@@ -263,7 +279,7 @@ class ScenarioTab(ttk.Frame):
         s['lesion_gain'] = INF if lg in ('inf', '∞') else float(lg)
         s['pvr_rise'] = num('pvr_rise') / 100
         for k in ('lv_ees', 'lv_stiff', 'rv_ees', 'rv_stiff', 'la_stiff', 'ra_stiff',
-                  'svr', 'pvr', 'cpa', 'csv', 'dsbv', 'septum'):
+                  'svr', 'pvr', 'cpa', 'csv', 'dsbv', 'septum', 'alpha'):
             s[k] = num(k)
         for k in ('bat_svr', 'bat_hr', 'bat_sbv', 'padn_pvr', 'sota_pvr'):
             s[k] = num(k) / 100
@@ -271,6 +287,8 @@ class ScenarioTab(ttk.Frame):
             raise ValueError('Shunt diameter must be 0-10 mm')
         if not 0 <= s['septum'] <= 0.5:
             raise ValueError('Septal interaction β must be 0-0.5')
+        if not 0 <= s['alpha'] <= 3:
+            raise ValueError('Pulmonary distensibility α must be 0-3 %/mmHg')
         for k in ('lv_ees', 'lv_stiff', 'rv_ees', 'rv_stiff', 'la_stiff', 'ra_stiff', 'svr', 'pvr', 'cpa', 'csv'):
             if s[k] <= 0:
                 raise ValueError(f'{k} multiplier must be > 0')
@@ -373,19 +391,23 @@ class ScenarioTab(ttk.Frame):
         axs = fig.subplots(1, 4)
         spec = [('LV PV loop', [('VLV', 'PLV', 'C3')]), ('RV PV loop', [('VRV', 'PRV', 'C0')]),
                 ('Atrial PV loops', [('VLA', 'PLA', 'C1'), ('VRA', 'PRA', 'C2')])]
+        # Untreated: dashed, drawn on top of the scenario so it stays visible where the
+        # loops overlap; scenario: solid, slightly translucent.
+        dash = dict(ls=(0, (4, 2)), lw=1.5, zorder=3)
+        solid = dict(ls='-', lw=2.2, alpha=0.75, zorder=2)
         for ax, (title, curves) in zip(axs, spec):
             for vk, pk, c in curves:
-                ax.plot(tb[vk], tb[pk], '--', color=c, lw=1, alpha=0.7)
-                ax.plot(tr[vk], tr[pk], '-', color=c, lw=1.6, label=vk[1:])
+                ax.plot(tr[vk], tr[pk], color=c, **solid, label=f'{vk[1:]} scenario')
+                ax.plot(tb[vk], tb[pk], color=c, **dash, label=f'{vk[1:]} untreated')
             ax.set_title(title, fontsize=9)
             ax.set_xlabel('Volume (mL)', fontsize=8)
             ax.tick_params(labelsize=7)
+            ax.legend(fontsize=7, loc='best', framealpha=0.8)
         axs[0].set_ylabel('Pressure (mmHg)', fontsize=8)
-        axs[2].legend(fontsize=7, loc='upper left')
         ax = axs[3]
         for pk, c, lab in (('PLA', 'C1', 'LA'), ('PRA', 'C2', 'RA'), ('PPA', 'C4', 'PA')):
-            ax.plot(tb['t'], tb[pk], '--', color=c, lw=1, alpha=0.7)
-            ax.plot(tr['t'], tr[pk], '-', color=c, lw=1.6, label=lab)
+            ax.plot(tr['t'], tr[pk], color=c, **solid, label=lab)
+            ax.plot(tb['t'], tb[pk], color=c, **dash)
         ax.set_title('Pressures over one beat', fontsize=9)
         ax.set_xlabel('Time (s)', fontsize=8)
         ax.tick_params(labelsize=7)

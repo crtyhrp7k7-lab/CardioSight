@@ -77,6 +77,35 @@ def passive_pressure(V, Ees, V0, A, B):
 import os
 SHUNT_CD = float(os.environ.get('SHUNT_CD', 0.7))   # orifice discharge coefficient
 
+# Shunt device presets: name -> (diameter mm, discharge coefficient Cd).
+# Ventura: 5.1 mm orifice, Cd 0.88-0.89 from CFD and bench tests, confirmed against TEE
+# flow in the RELIEVE-HF open-label cohort (Pfeiffer et al., ESC Heart Fail 2024;11:2499).
+DEVICES = {
+    'Generic orifice 6 mm (Cd 0.7)': (6.0, 0.70),
+    'Ventura 5.1 mm (Cd 0.88)': (5.1, 0.88),
+}
+
+# Pulmonary vascular distensibility alpha (fraction per mmHg) from multipoint
+# pressure-flow plots (Malhotra et al., Circ Heart Fail 2016;9:e003011):
+# controls 1.39 %/mmHg, HFpEF 0.92, HFrEF 0.84, PAH 0.40.
+ALPHA = {'control': 0.0139, 'HFpEF': 0.0092, 'HFrEF': 0.0084, 'PAH': 0.0040}
+
+
+def pulmonary_flow(Ppa, Ppv, p):
+    """Flow through the pulmonary resistance (mL/s).
+
+    Fixed resistance by default. If p['alpha'] is set, distensible vessels after
+    Linehan et al. (J Appl Physiol 1992): vessel diameter rises by alpha per mmHg, so
+    Q = [(1 + a*Ppa)^5 - (1 + a*Ppv)^5] / (5 * a * R0), with R0 = PVR * p['lin_k'] the
+    resistance at zero distending pressure. As alpha -> 0 this is (Ppa - Ppv) / R0.
+    """
+    a = p.get('alpha')
+    if not a:
+        return (Ppa - Ppv) / p['PVR']
+    x1 = max(1.0 + a * Ppa, 0.1)
+    x2 = max(1.0 + a * Ppv, 0.1)
+    return (x1 ** 5 - x2 ** 5) / (5.0 * a * p['PVR'] * p['lin_k'])
+
 
 def ed_stiffness(chamber, V):
     """Passive end-diastolic stiffness dP/dV (mmHg/mL) at volume V."""
@@ -142,7 +171,7 @@ def flows(P, p, d_mm):
         mv=pos(P['la'] - P['lv']) / p['Rmv'], av=pos(P['lv'] - P['sa']) / p['Rav'],
         tv=pos(P['ra'] - P['rv']) / p['Rtv'], pvv=pos(P['rv'] - P['pa']) / p['Rpvv'],
         sys=(P['sa'] - P['sv']) / p['SVR'], vr=(P['sv'] - P['ra']) / p['Rvs'],
-        pul=(P['pa'] - P['pv']) / p['PVR'], pvr=(P['pv'] - P['la']) / p['Rpv'],
+        pul=pulmonary_flow(P['pa'], P['pv'], p), pvr=(P['pv'] - P['la']) / p['Rpv'],
         sh=shunt_flow(P['la'] - P['ra'], d_mm),
         mr=regurgitant_flow(P['lv'] - P['la'], p.get('MR', 0.0)),
         tr=regurgitant_flow(P['rv'] - P['ra'], p.get('TR', 0.0)))
@@ -231,6 +260,10 @@ def simulate(p, shunt_mm=0.0, y0=None, dt=0.0005, block=40, maxblocks=8, tol=0.0
         LAmax=max(V['LA']), RAmax=max(V['RA']),
         Pperi=mean(lambda r: r[1]['peri']),
         Vheart=max(sum(r[0][:4]) for r in rec), SBV=p['SBV'])
+    # Clinical PVR from the simulated pressures and flow: (mPAP - PCWP) / Qp, Wood units.
+    # With distensible vessels this is the operating PVR, which falls as flow and pressure rise.
+    m['PVR_WU_meas'] = (m['mPAP'] - m['PCWP']) / Qp
+    m['Rpul_eff'] = (m['mPAP'] - m['Ppv']) / (mean(lambda r: r[2]['pul']))   # mmHg*s/mL
     # Ventriculo-arterial coupling, Ees/Ea. Ees = the chamber's end-systolic elastance
     # parameter; Ea = end-systolic pressure / stroke volume. End-systole is taken at
     # end-ejection, not at minimum volume: with MR/TR the ventricle keeps emptying
@@ -298,7 +331,11 @@ def with_septum(p, y0, beta_rl, beta_lr=0.1, dt=0.0005):
 
 def exercise(p, kind, pvd=False):
     """Exercise state. pvd=True: PVR rises 40% and PA compliance falls 40%
-    (pulmonary vascular disease) instead of PVR falling 15%."""
+    (pulmonary vascular disease) instead of PVR falling 15%.
+
+    With distensible pulmonary vessels (p['alpha'] set) the fixed 15% fall is not
+    applied: the fall in operating PVR comes from vessel distension at higher pressure
+    and flow. The pvd changes (resistance x1.40, PA compliance x0.60) still apply."""
     q = copy.deepcopy(p)
     ex = EXERCISE[kind]
     q['HR'] = ex['HR']
@@ -311,9 +348,29 @@ def exercise(p, kind, pvd=False):
     if pvd:
         q['PVR'] *= 1.40
         q['Cpa'] *= 0.60
-    else:
+    elif not q.get('alpha'):
         q['PVR'] *= 0.85
     return q
+
+
+def with_distensible_pulmonary(p0, alpha, y0=None, iters=3):
+    """Switch the pulmonary resistance to distensible vessels (Linehan), calibrated so
+    that the resting no-shunt state is unchanged: the effective resistance at the twin's
+    own resting pressures equals its fixed PVR. alpha in fraction per mmHg (see ALPHA).
+    Returns (params, steady state). Run before with_pericardium / with_septum."""
+    b, y = simulate(p0, y0=y0)
+    if not alpha:
+        return copy.deepcopy(p0), y
+    target = b['Rpul_eff']
+    a = alpha
+    x1, x2 = 1 + a * b['mPAP'], 1 + a * b['Ppv']
+    q = copy.deepcopy(p0)
+    q['alpha'] = a
+    q['lin_k'] = (x1 ** 5 - x2 ** 5) / (5 * a * (b['mPAP'] - b['Ppv']))   # mean-pressure estimate
+    for _ in range(iters):                      # correct for pulsatility
+        r, y = simulate(q, y0=y)
+        q['lin_k'] *= target / r['Rpul_eff']
+    return q, y
 
 
 def solve_volume_arm(p, gain, map_set, y0, shunt_mm, hi=900.0, iters=9):
