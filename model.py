@@ -11,6 +11,7 @@ Research model only. Not validated against patient data. Not for clinical use.
 """
 import copy
 import math
+import os
 
 RHO = 1.06        # blood density, g/mL
 MMHG = 1333.2     # dyn/cm^2 per mmHg
@@ -79,6 +80,26 @@ def load_cohort_twins(path=None):
 
 
 load_cohort_twins()
+
+
+def load_twin_set(name, path=None):
+    """Replace the published HFrEF/HFpEF twins in place with an alternative parameter set
+    from private/relieve_<name>.json (see calibrate_relieve.py), so every run script uses it
+    unchanged. Selected with the environment variable CARDIOSIGHT_TWINS=<name>."""
+    import json
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'private', f'relieve_{name}.json')
+    with open(path, encoding='utf8') as f:
+        data = json.load(f)
+    for kind, t in data['twins'].items():
+        TWINS[kind].clear()
+        TWINS[kind].update({k: tuple(v) if isinstance(v, list) else v for k, v in t['params'].items()})
+        if 'exercise' in t:
+            EXERCISE[kind] = {k: v for k, v in t['exercise'].items() if not k.startswith('_')}
+    return data
+
+
+if os.environ.get('CARDIOSIGHT_TWINS'):
+    load_twin_set(os.environ['CARDIOSIGHT_TWINS'])
 
 
 # ----------------------------------------------------------------------------
